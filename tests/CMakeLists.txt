@@ -32,11 +32,14 @@ add_executable(nesto_tests
   test_ota.cpp
   test_wifi.cpp
   test_wifi_setup.cpp
+  test_jpeg.cpp
+  test_carousel.cpp
 )
-target_link_libraries(nesto_tests PRIVATE nesto_core nesto_protocol nesto_net nesto_room nesto_fonts nesto_probe_checks
+target_link_libraries(nesto_tests PRIVATE nesto_core nesto_protocol nesto_net nesto_room nesto_fonts nesto_jpeg nesto_probe_checks
                                           doctest::doctest)
 target_compile_definitions(nesto_tests PRIVATE
   NESTO_VECTORS_FILE="${PROJECT_SOURCE_DIR}/tests/vectors/protocol-v1.json"
+  NESTO_TEST_IMAGES_DIR="${PROJECT_SOURCE_DIR}/tests/images"
 )
 nesto_target_options(nesto_tests)
 

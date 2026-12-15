@@ -16,6 +16,7 @@
 #include "protocol/Ota.hpp"
 #include "protocol/PanelSession.hpp"
 #include "room/AutoBrightness.hpp"
+#include "room/Carousel.hpp"
 #include "room/Controller.hpp"
 #include "room/DisplayPower.hpp"
 #include "room/Notifications.hpp"
@@ -91,9 +92,14 @@ class App : private protocol::SessionEvents {
   int shown_brightness(int brightness) const;
   /// Glides the backlight to follow the room's light, between changes of state.
   void update_auto_brightness();
-  /// Shows the standby clock once standby is lit and the fade is over, moves
-  /// it on, and hides it otherwise.
+  /// Shows the standby clock, or the carousel's picture, once standby is lit
+  /// and the fade is over, moves it on, and hides it otherwise.
   void update_clock();
+  /// Moves the carousel on and asks Home Assistant for its next picture
+  /// (PROTOCOL.md section 15).
+  void update_carousel();
+  /// The answer to an `image` request.
+  void image_result(const protocol::Json& body);
   /// Home Assistant's `time` message (PROTOCOL.md section 16).
   void set_time(const protocol::Json& body);
   void load_time();
@@ -214,6 +220,9 @@ class App : private protocol::SessionEvents {
   } fade_stats_;
   room::WallClock wall_clock_;
   std::string clock_drawn_;  // what the clock shows, to redraw only on a change
+  room::Carousel carousel_;
+  std::string picture_drawn_;  // the picture's version and the time over it, as drawn
+  bool no_pictures_logged_ = false;  // once, until pictures come
   unsigned rendered_version_ = 0;
   std::map<std::uint32_t, std::string> intent_requests_;  // request id to item key
 

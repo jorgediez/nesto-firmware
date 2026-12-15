@@ -31,6 +31,8 @@ struct DisplayConfig {
   ClockStyle clock_style = ClockStyle::Analog;
   bool clock_seconds = false;
   bool clock_date = true;
+  unsigned carousel_interval_s = 15;  // standby.carousel.interval_s, at least 5
+  bool carousel_clock = true;         // standby.carousel.clock: the time over the pictures
   bool hour12 = false;  // locale.hour12
   bool ring_click = true;           // sound.ring_click: a click on each tick of the ring
   bool press_click = false;         // sound.press_click: a click on pressing the display
@@ -54,7 +56,7 @@ std::optional<DisplayState> parse_display_state(const std::string& text);
 /// - Active shows the controls at `brightness`. After `timeout_s` without
 ///   input (or motion, with wake_on_motion) it goes to standby, or to off if
 ///   the standby mode is "off".
-/// - Standby shows the clock (the carousel too, until there are images) at
+/// - Standby shows the clock, or the carousel's pictures (room/Carousel), at
 ///   `standby_brightness`; while there's nothing to show, as before the time
 ///   is known, it's dark (brightness 0). Input, or motion with
 ///   wake_on_motion, makes it active.

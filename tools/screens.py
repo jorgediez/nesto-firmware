@@ -59,6 +59,8 @@ SCREENS = {
     "standby-analog": f"{SETTLE} w3500",
     "standby-digital": f"{SETTLE} w3500",
     "standby-digital-12h": f"{SETTLE} w3500",
+    # A picture instead (PICTURES below), with the time over it.
+    "standby-carousel": f"{SETTLE} w4000",
     # Notifications, sent right after synchronising (NOTICES below).
     "notice": f"{SETTLE} r+1 w300",
     "notice-open": f"{SETTLE} w300",  # the first button, as it pops up
@@ -84,7 +86,37 @@ CONFIGS = {
         "standby": {"brightness": 60, "clock": {"style": "digital", "seconds": True}},
         "locale": {"hour12": True},
     },
+    "standby-carousel": {
+        "display": {"timeout_s": 2},
+        "standby": {"mode": "carousel", "brightness": 60},
+    },
 }
+
+
+def landscape() -> bytes:
+    """A made-up picture for the carousel: an evening sky, a sun and hills."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (320, 320))
+    draw = ImageDraw.Draw(image)
+    for y in range(320):  # deep blue at the top to orange at the horizon
+        t = y / 220
+        draw.line([(0, y), (319, y)], (int(30 + 215 * t), int(40 + 100 * t), int(110 - 60 * t)))
+    draw.ellipse((185, 120, 255, 190), (255, 214, 120))
+    draw.polygon(
+        [(0, 230), (90, 180), (170, 225), (250, 190), (320, 220), (320, 320), (0, 320)],
+        (40, 70, 50),
+    )
+    draw.polygon([(0, 270), (120, 235), (220, 265), (320, 245), (320, 320), (0, 320)], (25, 45, 35))
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
+# The carousel's pictures for the screens that show them.
+PICTURES = {"standby-carousel": lambda: [("evening", landscape())]}
 
 DOOR = {
     "nid": "door",
@@ -173,6 +205,8 @@ async def serve_demo(port: int, process: subprocess.Popen, name: str) -> None:
         room = DemoRoom()
         room.config = CONFIGS.get(name)
         room.notices = NOTICES.get(name, [])
+        if name in PICTURES:
+            room.pictures = PICTURES[name]()
         await room.serve(client)
     except (asyncio.IncompleteReadError, ConnectionError):
         pass  # the panel saved its screenshot and quit

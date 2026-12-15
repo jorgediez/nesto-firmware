@@ -1,10 +1,12 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "app/Fonts.hpp"
+#include "core/Image.hpp"
 #include "lvgl.h"
 #include "room/Controller.hpp"
 #include "room/StandbyClock.hpp"
@@ -50,9 +52,17 @@ class Ui {
   void hide_clock();
   bool clock_shown() const;
 
+  /// A standby picture (PROTOCOL.md section 15), full screen over everything
+  /// but the pairing code, with `time` over it; empty for none. Keeps the
+  /// picture until it's hidden or replaced. Called again to change either.
+  void show_picture(std::shared_ptr<const Image> image, const std::string& time);
+  void hide_picture();
+  bool picture_shown() const;
+
  private:
   using Hand = std::array<lv_point_precise_t, 2>;
   void build_clock(lv_obj_t* screen);
+  void build_picture(lv_obj_t* screen);
   lv_obj_t* make_hand(Hand& points, std::int32_t width, lv_color_t colour);
   void set_hand(lv_obj_t* line, Hand& points, int angle, int length);
 
@@ -118,6 +128,12 @@ class Ui {
   lv_obj_t* digital_seconds_ = nullptr;
   std::array<lv_obj_t*, 3> seconds_cells_{};
   lv_obj_t* clock_date_ = nullptr;
+  // A standby picture, and the time over it.
+  lv_obj_t* picture_ = nullptr;
+  lv_obj_t* picture_image_ = nullptr;
+  lv_obj_t* picture_time_ = nullptr;
+  lv_image_dsc_t picture_dsc_{};
+  std::shared_ptr<const Image> picture_data_;  // what picture_dsc_ points into
   lv_obj_t* pairing_ = nullptr;
   lv_obj_t* pairing_code_ = nullptr;
   // A notification: its icon, title, message (in a box that scrolls) and

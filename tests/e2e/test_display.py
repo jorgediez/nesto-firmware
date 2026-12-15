@@ -23,13 +23,21 @@ from test_room import SETTLE_MS
 QUICK = {"display": {"timeout_s": 2}}
 
 
-def serve(tmp_path: Path, steps: str, seconds: float, config: dict | None = None):
+def serve(
+    tmp_path: Path,
+    steps: str,
+    seconds: float,
+    config: dict | None = None,
+    pictures: tuple[tuple[str, bytes], ...] | list[tuple[str, bytes]] | None = (),
+):
     """Runs `steps` after the settling time on a fresh panel serving the demo
-    room with `config`; returns the room and the panel's log."""
+    room with `config` and the carousel's `pictures` (None: Home Assistant
+    doesn't know the request); returns the room and the panel's log."""
     panel = Panel(tmp_path / "state", ["--no-mdns", "--script", f"w{SETTLE_MS} {steps}"])
     panel.start()
     room = DemoRoom()
     room.config = config
+    room.pictures = None if pictures is None else list(pictures)
 
     async def session() -> None:
         key = await pair(panel)
