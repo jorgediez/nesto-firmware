@@ -11,7 +11,8 @@ end-to-end tests use it, and it is handy by hand against the simulator:
 (nesto.key by default); `connect` uses that key, synchronises, and prints what
 the panel sends until interrupted; `demo` serves a made-up room, carrying out
 the panel's intents the way Home Assistant would, so the screens can be tried
-(`--wake KEY` picks the item the panel wakes on, `--show KEY` shows one).
+(`--wake KEY` picks the item the panel wakes on, `--show KEY` shows one,
+`--pictures DIR` makes standby a carousel of the folder's pictures).
 `ota PROGRAM VERSION` sends a signed program as a firmware update; `reboot`
 reboots the panel.
 """
@@ -34,6 +35,9 @@ import nesto_protocol as p
 
 # The most an ota_chunk carries, decoded (PROTOCOL.md section 19).
 OTA_CHUNK = 64 * 1024
+
+# The most an image's data may be, decoded (PROTOCOL.md section 21).
+IMAGE_DATA = 256 * 1024
 
 DEFAULT_PORT = 6170
 
@@ -347,7 +351,35 @@ class DemoRoom:
         self.notices: list[tuple[float, dict]] = []
         self.notify_results: list[dict] = []
         self.notify_events: list[dict] = []
+        # The carousel's pictures, as (img_id, JPEG), and the panel's image
+        # requests (section 15). None: answer as Home Assistant 0.3.0 did.
+        self.pictures: list[tuple[str, bytes]] | None = []
+        self.image_requests: list[dict] = []
         self.log = False
+
+    def image_result(self, request: dict) -> dict:
+        """The answer to an image request: the picture after `after`, round
+        the list."""
+        result: dict = {"t": "result", "re": request["id"]}
+        if self.pictures is None:
+            error = {"code": "unknown_type", "message": "Unknown request image"}
+            return {**result, "ok": False, "error": error}
+        if request.get("source") != "carousel":
+            error = {"code": "bad_request", "message": "Unknown image source"}
+            return {**result, "ok": False, "error": error}
+        if not self.pictures:
+            error = {"code": "no_images", "message": "No carousel images are configured"}
+            return {**result, "ok": False, "error": error}
+        ids = [img_id for img_id, _ in self.pictures]
+        after = request.get("after")
+        index = (ids.index(after) + 1) % len(ids) if after in ids else 0
+        img_id, data = self.pictures[index]
+        image = {"img_id": img_id, "format": "jpeg", "data": b64(data)}
+        try:
+            image.update(jpeg_size(data))
+        except ValueError:  # a broken one, for the tests: the size asked for
+            image.update(width=request.get("width", 320), height=request.get("height", 320))
+        return {**result, "ok": True, "image": image}
 
     def apply(self, intent: dict) -> dict:
         """Carries out an intent; returns the item's changed fields."""
@@ -483,6 +515,15 @@ class DemoRoom:
                         readings = {k: v for k, v in message.items() if k != "t"}
                         print(f"sensors: {json.dumps(readings)}", flush=True)
                     continue
+                if message.get("t") == "image" and "id" in message:
+                    self.image_requests.append(message)
+                    answer = self.image_result(message)
+                    if self.log:
+                        ok = answer["ok"]
+                        shown = answer["image"]["img_id"] if ok else answer["error"]["code"]
+                        print(f"image after {message.get('after')}: {shown}", flush=True)
+                    await client.send(answer)
+                    continue
                 if message.get("t") == "input":
                     self.inputs.append(message)
                     if self.log:
@@ -507,6 +548,43 @@ class DemoRoom:
         finally:
             pinger.cancel()
             notifier.cancel()
+
+
+def jpeg_size(data: bytes) -> dict:
+    """A JPEG's width and height, from its start-of-frame marker."""
+    i = 2
+    while i + 9 < len(data):
+        marker, length = data[i + 1], int.from_bytes(data[i + 2 : i + 4], "big")
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            height = int.from_bytes(data[i + 5 : i + 7], "big")
+            width = int.from_bytes(data[i + 7 : i + 9], "big")
+            return {"width": width, "height": height}
+        i += 2 + length
+    raise ValueError("not a JPEG")
+
+
+def encode_picture(path: Path, size: int = 320) -> bytes:
+    """A picture cropped and scaled to fill the screen, as a baseline JPEG
+    small enough to send, as Home Assistant prepares them (needs Pillow)."""
+    import io
+
+    from PIL import Image, ImageOps
+
+    with Image.open(path) as source:
+        image = ImageOps.fit(ImageOps.exif_transpose(source).convert("RGB"), (size, size))
+    for quality in (85, 70, 55, 40):
+        out = io.BytesIO()
+        image.save(out, "JPEG", quality=quality, progressive=False)
+        if out.tell() <= IMAGE_DATA:
+            break
+    return out.getvalue()
+
+
+def read_pictures(folder: str) -> list[tuple[str, bytes]]:
+    """The folder's pictures, by name, ready to send."""
+    suffixes = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
+    paths = sorted(p for p in Path(folder).iterdir() if p.suffix.lower() in suffixes)
+    return [(path.name, encode_picture(path)) for path in paths]
 
 
 # Command line ---------------------------------------------------------------
@@ -616,8 +694,10 @@ async def _demo(args: argparse.Namespace) -> None:
             "auto_brightness": not args.no_auto_brightness,
         },
         "standby": {
+            "mode": "carousel" if args.pictures else "clock",
             "brightness": args.standby_brightness,
             "clock": {"style": args.clock, "seconds": args.seconds},
+            "carousel": {"interval_s": args.interval, "clock": not args.no_picture_clock},
         },
         "locale": {"hour12": args.hour12},
         "sound": {
@@ -642,6 +722,11 @@ async def _demo(args: argparse.Namespace) -> None:
             notice["icon"] = args.icon
         room.notices = [(args.notify_after, notice)]
     room.wake = args.wake
+    if args.pictures:
+        if "jpeg" not in client.hello.get("caps", {}).get("image_formats", []):
+            sys.exit("It can't show pictures: Nesto 0.3.0 and older can't")
+        room.pictures = read_pictures(args.pictures)
+        print(f"{len(room.pictures)} pictures for the carousel")
     if args.show:
         if not client.hello.get("caps", {}).get("show"):
             sys.exit("It can't show an item: Nesto 0.2.1 and older can't")
@@ -707,6 +792,14 @@ def main() -> None:
         help="notifications don't beep, except critical ones",
     )
     demo.add_argument("--wake", metavar="KEY", help="the item the panel wakes on, such as c1")
+    pictures = demo.add_argument_group("a carousel of pictures in standby")
+    pictures.add_argument("--pictures", metavar="DIR", help="the folder's pictures (needs Pillow)")
+    pictures.add_argument(
+        "--interval", type=int, default=15, help="seconds per picture, at least 5 (default: 15)"
+    )
+    pictures.add_argument(
+        "--no-picture-clock", action="store_true", help="no time over the pictures"
+    )
     show = demo.add_argument_group("an item to show, once while serving the room")
     show.add_argument("--show", metavar="KEY", help="the item, such as l1")
     show.add_argument("--open", action="store_true", help="open its controls too")

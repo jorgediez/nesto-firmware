@@ -273,6 +273,7 @@ Ui::Ui(const Fonts& fonts) : fonts_(fonts) {
   lv_obj_set_hidden(toast_, true);
 
   build_clock(screen);
+  build_picture(screen);
 
   // The pairing screen covers everything while it's shown.
   pairing_ = lv_obj_create(screen);
@@ -709,6 +710,60 @@ void Ui::hide_clock() {
 
 bool Ui::clock_shown() const {
   return !lv_obj_is_hidden(clock_);
+}
+
+void Ui::build_picture(lv_obj_t* screen) {
+  picture_ = lv_obj_create(screen);
+  lv_obj_remove_style_all(picture_);
+  lv_obj_set_size(picture_, LV_PCT(100), LV_PCT(100));
+  lv_obj_set_style_bg_color(picture_, kBackground, 0);
+  lv_obj_set_style_bg_opa(picture_, LV_OPA_COVER, 0);
+  lv_obj_set_scrollable(picture_, false);
+  picture_image_ = lv_image_create(picture_);
+  // The time, low down and on a dark pill so it reads over any picture.
+  picture_time_ = make_label(picture_, fonts_.large, kClock);
+  lv_obj_set_style_bg_color(picture_time_, kBackground, 0);
+  lv_obj_set_style_bg_opa(picture_time_, LV_OPA_60, 0);
+  lv_obj_set_style_radius(picture_time_, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_pad_hor(picture_time_, 16, 0);
+  lv_obj_set_style_pad_ver(picture_time_, 2, 0);
+  lv_obj_align(picture_time_, LV_ALIGN_BOTTOM_MID, 0, -34);
+  lv_obj_set_hidden(picture_, true);
+}
+
+void Ui::show_picture(std::shared_ptr<const Image> image, const std::string& time) {
+  if (image != picture_data_) {
+    lv_image_set_src(picture_image_, nullptr);  // off the old pixels before they go
+    picture_data_ = std::move(image);
+    if (picture_data_) {
+      picture_dsc_ = {};
+      picture_dsc_.header.magic = LV_IMAGE_HEADER_MAGIC;
+      picture_dsc_.header.cf = LV_COLOR_FORMAT_XRGB8888;
+      picture_dsc_.header.w = static_cast<std::uint16_t>(picture_data_->width);
+      picture_dsc_.header.h = static_cast<std::uint16_t>(picture_data_->height);
+      picture_dsc_.header.stride = static_cast<std::uint16_t>(picture_data_->width * 4);
+      picture_dsc_.data = reinterpret_cast<const std::uint8_t*>(picture_data_->pixels.data());
+      picture_dsc_.data_size = static_cast<std::uint32_t>(picture_data_->bytes());
+      // The same descriptor with new pixels is safe: LVGL draws XRGB8888
+      // straight from them, and its image caches are off (LV_CACHE_DEF_SIZE
+      // and LV_IMAGE_HEADER_CACHE_DEF_CNT are 0 by default).
+      lv_image_set_src(picture_image_, &picture_dsc_);
+      lv_obj_center(picture_image_);
+    }
+  }
+  set_text(picture_time_, time);
+  lv_obj_set_hidden(picture_time_, time.empty());
+  lv_obj_set_hidden(picture_, false);
+}
+
+void Ui::hide_picture() {
+  lv_obj_set_hidden(picture_, true);
+  lv_image_set_src(picture_image_, nullptr);
+  picture_data_.reset();
+}
+
+bool Ui::picture_shown() const {
+  return !lv_obj_is_hidden(picture_);
 }
 
 void Ui::show_toast(const std::string& text, std::uint32_t ms) {

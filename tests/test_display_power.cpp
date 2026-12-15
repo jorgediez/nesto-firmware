@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include <string>
+
 #include "room/DisplayPower.hpp"
 
 using nesto::room::DisplayCause;
@@ -44,13 +46,16 @@ TEST_CASE("the config's defaults are the protocol's example, and missing fields 
   CHECK(empty.ring_click);
   CHECK_FALSE(empty.press_click);
   CHECK(empty.notification_sound);
+  CHECK(empty.carousel_interval_s == 15);
+  CHECK(empty.carousel_clock);
 
   const DisplayConfig c = DisplayConfig::from_config(Json::parse(R"({
     "t": "config",
     "display": {"brightness": 55, "timeout_s": 12, "wake_on_motion": false,
                 "wake_on_input_when_off": false, "auto_brightness": false},
     "standby": {"mode": "off", "brightness": 5,
-                "clock": {"style": "digital", "seconds": true, "date": false}},
+                "clock": {"style": "digital", "seconds": true, "date": false},
+                "carousel": {"interval_s": 40, "clock": false}},
     "locale": {"language": "es", "hour12": true},
     "sound": {"ring_click": false, "press_click": true, "notifications": false}
   })"));
@@ -68,6 +73,8 @@ TEST_CASE("the config's defaults are the protocol's example, and missing fields 
   CHECK_FALSE(c.ring_click);
   CHECK(c.press_click);
   CHECK_FALSE(c.notification_sound);
+  CHECK(c.carousel_interval_s == 40);
+  CHECK_FALSE(c.carousel_clock);
   CHECK(DisplayConfig::from_config(c.to_config()) == c);  // stored and read back
 }
 
@@ -78,6 +85,18 @@ TEST_CASE("out-of-range or mistyped config fields take the default") {
   })"));
   CHECK(c == DisplayConfig{});
   CHECK(DisplayConfig::from_config(Json::parse("[1, 2]")) == DisplayConfig{});
+}
+
+TEST_CASE("the carousel's interval is at least 5 seconds") {
+  const auto interval = [](const char* value) {
+    const std::string text = std::string(R"({"standby": {"mode": "carousel", "carousel": {"interval_s": )") +
+                             value + "}}}";
+    return DisplayConfig::from_config(Json::parse(text)).carousel_interval_s;
+  };
+  CHECK(interval("2") == 5);
+  CHECK(interval("7.9") == 7);
+  CHECK(interval("1e9") == 86400);
+  CHECK(interval("\"long\"") == 15);
 }
 
 TEST_CASE("active times out to standby, dark until there's a clock; input wakes it, swallowed") {

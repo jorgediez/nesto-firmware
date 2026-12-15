@@ -64,6 +64,11 @@ DisplayConfig DisplayConfig::from_config(const protocol::Json& config) {
   }
   out.clock_seconds = flag(clock, "seconds", out.clock_seconds);
   out.clock_date = flag(clock, "date", out.clock_date);
+  const protocol::Json& carousel = section(standby, "carousel");
+  if (const auto it = carousel.find("interval_s"); it != carousel.end() && it->is_number()) {
+    out.carousel_interval_s = static_cast<unsigned>(std::clamp(it->get<double>(), 5.0, 86400.0));
+  }
+  out.carousel_clock = flag(carousel, "clock", out.carousel_clock);
   out.hour12 = flag(section(config, "locale"), "hour12", out.hour12);
   const protocol::Json& sound = section(config, "sound");
   out.ring_click = flag(sound, "ring_click", out.ring_click);
@@ -86,7 +91,8 @@ protocol::Json DisplayConfig::to_config() const {
         {"clock",
          {{"style", clock_style == ClockStyle::Digital ? "digital" : "analog"},
           {"seconds", clock_seconds},
-          {"date", clock_date}}}}},
+          {"date", clock_date}}},
+        {"carousel", {{"interval_s", carousel_interval_s}, {"clock", carousel_clock}}}}},
       {"locale", {{"hour12", hour12}}},
       {"sound",
        {{"ring_click", ring_click}, {"press_click", press_click}, {"notifications", notification_sound}}}};
@@ -98,6 +104,7 @@ bool DisplayConfig::operator==(const DisplayConfig& o) const {
          wake_on_input_when_off == o.wake_on_input_when_off && standby_mode == o.standby_mode &&
          standby_brightness == o.standby_brightness && clock_style == o.clock_style &&
          clock_seconds == o.clock_seconds && clock_date == o.clock_date && hour12 == o.hour12 &&
+         carousel_interval_s == o.carousel_interval_s && carousel_clock == o.carousel_clock &&
          ring_click == o.ring_click && press_click == o.press_click &&
          notification_sound == o.notification_sound;
 }

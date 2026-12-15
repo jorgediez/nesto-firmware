@@ -3,7 +3,7 @@
 Turns a retired Nest Learning Thermostat (2nd generation) into a Home Assistant
 room panel. Turn the ring and press to control the lights, climate, covers,
 locks, fans, switches, media players and scenes of a room. The panel also
-shows Home Assistant's notifications and a clock while idle, and reports the
+shows Home Assistant's notifications, a clock or pictures while idle, and reports the
 thermostat's temperature, humidity, light and motion sensors.
 
 <table>
@@ -80,9 +80,10 @@ notification for later. A critical one beeps every 30 seconds until it's
 answered.
 
 **Resting.** After 30 seconds without input (or what Home Assistant sets),
-the display fades to a standby clock, analog or digital, or turns off. The
-ring, a press or someone coming near wakes it, and the input that wakes it
-does nothing else. It wakes to the home screen: on the Notifications entry
+the display fades to a standby clock, analog or digital, or to pictures from
+a folder chosen in Home Assistant, one at a time with the time over them; or
+it turns off. The ring, a press or someone coming near wakes it, and the
+input that wakes it does nothing else. It wakes to the home screen: on the Notifications entry
 while any are unread, else on the item Home Assistant chose, else at the
 top. Home Assistant can also show an item, waking the panel on it, open or
 not. The light sensor scales the brightness down to a quarter in the dark,
@@ -132,8 +133,7 @@ minutes ([PROTOCOL.md](PROTOCOL.md) section 19). Home Assistant can also
 reboot the thermostat, which hands its base back first, as the stock software
 would.
 
-Not in this release: a picture carousel while resting, and languages other
-than English.
+Not in this release: languages other than English.
 
 ## Development
 
@@ -170,6 +170,8 @@ off, which doesn't wake the display and is there for automations.
 high --action open=Open --action ignore=Ignore`, and tries the settings with
 `--press-click`, `--no-ring-click`, `--no-notification-sound`,
 `--no-motion`, `--timeout N`, `--clock digital`, `--seconds` and `--hour12`.
+`--pictures DIR` makes standby a carousel of the folder's pictures
+(`--interval N` seconds each, `--no-picture-clock`).
 The simulator logs its tones instead of beeping.
 
 The simulator listens for Home Assistant on port 6170 and announces itself over
@@ -181,7 +183,7 @@ the simulator running:
 
 ```bash
 scripts/dev.sh client pair      # type the code the simulator shows
-scripts/dev.sh client demo      # serve a made-up living room to the simulator (--timeout N, --no-motion, --clock digital, --seconds, --hour12)
+scripts/dev.sh client demo      # serve a made-up living room to the simulator (--timeout N, --no-motion, --clock digital, --seconds, --hour12, --pictures DIR)
 scripts/dev.sh client connect   # or: authenticate, synchronise, print what the panel sends
 ```
 

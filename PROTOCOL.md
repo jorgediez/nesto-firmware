@@ -26,7 +26,7 @@ The key words MUST, SHOULD and MAY are used as in RFC 2119.
 12. [Panel configuration](#12-panel-configuration)
 13. [Display power](#13-display-power)
 14. [Notifications](#14-notifications)
-15. [Images for the carousel](#15-images-for-the-carousel)
+15. [Images](#15-images)
 16. [Time](#16-time)
 17. [Sensors and input events](#17-sensors-and-input-events)
 18. [Maintenance messages](#18-maintenance-messages)
@@ -160,7 +160,7 @@ The direction of each message is marked **H→P** (HA to panel) or **P→H**
        "sensors": ["temperature", "humidity", "illuminance", "motion_near", "motion_far",
                    "supply_voltage", "usb_voltage", "battery_voltage"],
        "beeper": true,
-       "image_formats": ["jpeg", "png"],
+       "image_formats": ["jpeg"],
        "ota": false,
        "reboot": true,
        "show": true,
@@ -176,7 +176,7 @@ The direction of each message is marked **H→P** (HA to panel) or **P→H**
    | `paired` | The panel holds a pairing key. |
    | `pairing_open` | The panel will accept `pair_begin` (section 6.1). |
    | `nonce` | 16 random bytes, base64, fresh for every connection. |
-   | `caps` | What this panel can do. `sensors` lists only sensors that are actually working, so a panel off its base reports none. The Nest Gen 2 lists the base's sensors whenever it talks to its base, even before the base has answered; until it does, `sensors` messages leave those readings out (section 17). `ota`: the panel takes firmware updates (section 19). `reboot`: it reboots when asked (section 18); firmware 0.2.0 and older leave it out. `show`: it takes `show` (section 13); firmware 0.2.1 and older leave it out. `kinds`: the item kinds the panel draws (section 9.1); HA sends only those, and falls back for the rest as appendix A says. Firmware 0.2.1 and older leave it out: they draw the first six kinds. |
+   | `caps` | What this panel can do. `sensors` lists only sensors that are actually working, so a panel off its base reports none. The Nest Gen 2 lists the base's sensors whenever it talks to its base, even before the base has answered; until it does, `sensors` messages leave those readings out (section 17). `ota`: the panel takes firmware updates (section 19). `reboot`: it reboots when asked (section 18); firmware 0.2.0 and older leave it out. `show`: it takes `show` (section 13); firmware 0.2.1 and older leave it out. `image_formats`: the image formats the panel decodes (section 15); empty for firmware 0.3.0 and older. `kinds`: the item kinds the panel draws (section 9.1); HA sends only those, and falls back for the rest as appendix A says. Firmware 0.2.1 and older leave it out: they draw the first six kinds. |
    | `insecure` | Present and true only on development builds (section 7.4). |
 
 3. HA checks `proto` (section 22). Then:
@@ -537,7 +537,7 @@ flash so it can sleep, wake and show the clock before HA connects.
     "mode": "clock",
     "brightness": 20,
     "clock": {"style": "analog", "seconds": false, "date": true},
-    "carousel": {"interval_s": 15}
+    "carousel": {"interval_s": 15, "clock": true}
   },
   "locale": {"language": "es", "hour12": false},
   "sound": {"ring_click": true, "press_click": false, "notifications": true}
@@ -551,10 +551,11 @@ flash so it can sleep, wake and show the clock before HA connects.
 | `display.timeout_s` | Seconds without input before leaving the active state (section 13). 0 means never. |
 | `display.wake_on_motion` | Motion wakes the panel from standby. Ignored without sensors. |
 | `display.wake_on_input_when_off` | The ring or a press wakes the panel from **off**. If false, only HA can turn it back on. |
-| `standby.mode` | `"clock"`, `"carousel"` or `"off"` (screen off instead of standby). Firmware 0.1.0 has no carousel and shows the clock instead (section 15). |
+| `standby.mode` | `"clock"`, `"carousel"` or `"off"` (screen off instead of standby). Firmware 0.3.0 and older have no carousel and show the clock instead (section 15). |
 | `standby.brightness` | Standby brightness, 0–100. |
 | `standby.clock.style` | `"analog"` or `"digital"`. |
-| `standby.carousel.interval_s` | Seconds per image, minimum 5. |
+| `standby.carousel.interval_s` | Seconds per image, minimum 5. Default 15. |
+| `standby.carousel.clock` | The time over the carousel's pictures. Default true. |
 | `locale.language` | Language for the panel's own texts (`"en"`, `"es"`, …), falling back to English. Firmware 0.1.0 has English texts only and ignores it. |
 | `locale.hour12` | 12-hour clock. |
 | `sound.ring_click` | Click when a turn of the ring changes what the screen shows, while the display is active: the next item in a list, the next value. Default true. Nothing changes at either end of a list or a value, so no click there either. The turn that wakes the display doesn't click, and a fast turn clicks at most every 15 ms. |
@@ -568,7 +569,7 @@ The panel's display is always in one of three states:
 | State | Screen | Enters when | Leaves when |
 |---|---|---|---|
 | `active` | Controls, at `display.brightness` | Ring, press, motion (if enabled), a waking notification, or HA's `display` command | `timeout_s` passes without input → `standby`, or `off` if `standby.mode` is `"off"` |
-| `standby` | Clock or carousel, at `standby.brightness` | Timeout from `active`, or HA's command | Ring, press, motion (if `wake_on_motion`), a `normal` or higher notification, or HA's command → `active` |
+| `standby` | Clock or carousel (section 15), at `standby.brightness` | Timeout from `active`, or HA's command | Ring, press, motion (if `wake_on_motion`), a `normal` or higher notification, or HA's command → `active` |
 | `off` | Backlight off | HA's `display` command, or timeout when `standby.mode` is `"off"` | Ring or press if `wake_on_input_when_off`; HA's command; high-priority notification |
 
 In `off` and `standby`, the ring or press that wakes the panel only wakes it and
@@ -719,22 +720,32 @@ rested; the notification stays in the list. `notify_clear` sends no events.
 HA turns these into events on an `event` entity, so automations can react to a
 button pressed on the panel.
 
-## 15. Images for the carousel
+## 15. Images
 
-> Not in firmware 0.1.0, nor in ha-nesto 0.1.0: the panel never asks for
-> images, and shows the clock instead.
+> Firmware 0.3.0 and older never ask for images, and show the clock instead
+> of the carousel; their `caps.image_formats` is empty. ha-nesto 0.3.0 and
+> older answer `image` with `unknown_type`.
 
-The panel pulls images; HA never pushes them. This lets the panel stay within
-its memory budget and stop fetching when it isn't showing the carousel.
+The panel pulls images, one at a time; HA never pushes them. This keeps the
+panel within its memory budget, and it asks only while it shows them. Every
+image comes through the same request; `source` says what it's for, so later
+uses (an item's picture, such as a media player's album art) need no new
+message.
 
-**P→H `image_next`** (request):
+**P→H `image`** (request):
 
 ```json
-{"t": "image_next", "id": 60, "after": "img-41"}
+{"t": "image", "id": 60, "source": "carousel", "after": "img-41",
+ "width": 320, "height": 320}
 ```
 
-`after` is the ID of the last image the panel received, or absent to start
-from the beginning. HA answers with the next image:
+| Field | Meaning |
+|---|---|
+| `source` | `"carousel"`: the next picture for standby. Others may come later; HA answers one it doesn't know with `bad_request`. |
+| `after` | For the carousel: the ID of the last image the panel received, or absent to start from the beginning. |
+| `width`, `height` | The largest image the panel takes: the screen. |
+
+HA answers with the image:
 
 ```json
 {
@@ -744,13 +755,32 @@ from the beginning. HA answers with the next image:
 }
 ```
 
-- HA picks images from the folder the user chose in Home Assistant's media
-  browser, crops and scales them to exactly 320×320, and encodes JPEG at a
-  quality that keeps `data` under the frame limit.
-- The panel keeps at most 3 decoded images (shown, next, previous) and requests
-  the next one about 5 seconds before it's needed.
-- If HA answers with error `no_images`, or isn't connected, the panel falls
-  back to the clock until the next attempt, 60 seconds later.
+- `format` is one of the panel's `caps.image_formats` (section 5). The Nest
+  Gen 2 takes `"jpeg"`: baseline only, not progressive, colour or greyscale.
+- The image is at most `width` × `height`; the panel centres a smaller one on
+  black. `data`, decoded, is at most 256 KiB (section 21).
+- For the carousel, HA picks images from the folder the user chose in Home
+  Assistant's media browser, crops and scales them to fill the screen, and
+  goes round them in order. `img_id` is whatever lets HA find the next one
+  after it.
+- Error `no_images`: there are none to show.
+
+**The carousel.** With `standby.mode` `"carousel"` (section 12), standby shows
+a picture full screen at the standby brightness, with the time over it unless
+`standby.carousel.clock` is false. The panel:
+
+- asks for the first picture when standby starts, and shows the clock until
+  it comes;
+- asks for the next about 5 seconds before it's due, and shows it after
+  `standby.carousel.interval_s`; one that comes late shows when it comes;
+- keeps two pictures decoded, the one shown and the next, and when standby
+  starts again shows the next;
+- after `no_images` or `unknown_type`, shows the clock and asks again 60
+  seconds later, or when HA connects again; after any other error, or no
+  answer within 30 seconds, keeps the picture it has and asks again 60
+  seconds later; an image it can't show is passed over, and the next asked
+  for 5 seconds later;
+- while HA is disconnected, keeps the picture it has.
 
 The panel MAY cache a few images in flash in a later version, so the carousel
 keeps going while HA is offline. That needs no protocol change.
@@ -904,7 +934,7 @@ no checks: whoever has root on the panel can replace its program anyway.
 | `unsupported` | The item doesn't support this action. |
 | `unavailable` | The entity is unavailable in Home Assistant. |
 | `service_failed` | Home Assistant's service call raised an error; `message` has the reason. |
-| `no_images` | No carousel images are configured or found. |
+| `no_images` | No images to send for this `image` request (section 15). |
 | `too_large` | A field or the frame exceeds the limits. |
 | `bad_signature` | A firmware update no trusted key signed, or that doesn't match its SHA-512 (section 19). |
 | `downgrade` | A firmware update older than the program running (section 19). |

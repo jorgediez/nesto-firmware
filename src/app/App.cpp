@@ -10,6 +10,7 @@
 #include <variant>
 
 #include "app/Ui.hpp"
+#include "core/Jpeg.hpp"
 #include "core/Log.hpp"
 #include "net/Mdns.hpp"
 #include "net/NetInfo.hpp"
@@ -74,6 +75,8 @@ constexpr Millis kStatusInterval = 500;
 
 // Intents whose results are still awaited; older ones are forgotten.
 constexpr std::size_t kMaxOpenIntents = 64;
+// An image's data, decoded from base64 (PROTOCOL.md section 21).
+constexpr std::size_t kMaxImageData = 256 * 1024;
 
 // Technical info, while it's open: the readings and a ping this often, and
 // connman's view of the network (which takes a moment to ask) less often.
@@ -204,7 +207,7 @@ bool App::init() {
                 {"input", {"ring", "press"}},
                 {"sensors", sensors},
                 {"beeper", hal_.has_beeper()},
-                {"image_formats", protocol::Json::array()},
+                {"image_formats", {"jpeg"}},
                 {"ota", ota_ != nullptr},
                 {"reboot", true},
                 {"show", true},
@@ -267,6 +270,7 @@ int App::run() {
     apply_display();
     update_auto_brightness();
     update_backlight();
+    update_carousel();
     update_clock();
     send_sensors();
     if (hal_.now() - status_checked_ >= kStatusInterval) update_status();
@@ -893,6 +897,10 @@ bool App::on_message(protocol::PanelSession& session, const protocol::Message& m
     return true;
   }
   if (m.type == "result") {
+    if (carousel_.waiting_for(m.body.value("re", 0u))) {
+      image_result(m.body);
+      return true;
+    }
     const auto it = intent_requests_.find(m.body.value("re", 0u));
     if (it != intent_requests_.end()) {
       if (!m.body.value("ok", false)) {
@@ -911,6 +919,7 @@ bool App::on_message(protocol::PanelSession& session, const protocol::Message& m
     const room::DisplayConfig config = room::DisplayConfig::from_config(m.body);
     if (!(config == display_power_.config())) {
       display_power_.configure(config, hal_.now());
+      carousel_.configure(config.standby_mode == room::StandbyMode::Carousel, config.carousel_interval_s);
       store_display_config();
       log::info("display: %d%%, %us to standby, standby %s at %d%%", config.brightness, config.timeout_s,
                 config.standby_mode == room::StandbyMode::Off ? "off" : "on", config.standby_brightness);
@@ -1053,8 +1062,38 @@ void App::update_backlight() {
 void App::update_clock() {
   const Millis now = hal_.now();
   const auto local = wall_clock_.local(now);
-  const bool wanted = display_power_.state() == room::DisplayState::Standby && local &&
-                      backlight_.target() > 0 && !backlight_.fading(now);
+  const bool lit = display_power_.state() == room::DisplayState::Standby && backlight_.target() > 0 &&
+                   !backlight_.fading(now);
+  const room::DisplayConfig& c = display_power_.config();
+  // The carousel's picture, when there's one, instead of the clock; the time
+  // over it, without seconds, when it's known.
+  if (lit && carousel_.shown()) {
+    std::string time;
+    if (local && c.carousel_clock) {
+      const room::ClockFace face = room::clock_face(*local, c.hour12, false);
+      time = face.time + (face.suffix.empty() ? "" : " " + face.suffix);
+    }
+    const std::string drawn = std::to_string(carousel_.version()) + "|" + time;
+    if (drawn == picture_drawn_) return;
+    const bool appearing = !ui_->picture_shown();
+    if (ui_->clock_shown()) {
+      ui_->hide_clock();
+      clock_drawn_.clear();
+    }
+    ui_->show_picture(carousel_.shown(), time);
+    picture_drawn_ = drawn;
+    if (appearing) {
+      lv_refr_now(display_);
+      log::info("standby picture %s shown", carousel_.shown_id().c_str());
+    }
+    return;
+  }
+  if (ui_->picture_shown()) {
+    ui_->hide_picture();
+    picture_drawn_.clear();
+    if (!lit) lv_refr_now(display_);  // gone before the backlight rises for the controls
+  }
+  const bool wanted = lit && local;
   if (!wanted) {
     if (ui_->clock_shown()) {
       ui_->hide_clock();
@@ -1063,7 +1102,6 @@ void App::update_clock() {
     }
     return;
   }
-  const room::DisplayConfig& c = display_power_.config();
   const room::ClockFace face = room::clock_face(*local, c.hour12, c.clock_seconds);
   const bool analog = c.clock_style == room::ClockStyle::Analog;
   const std::string drawn = face.time + face.seconds + face.suffix + (c.clock_date ? face.date : "") +
@@ -1077,6 +1115,67 @@ void App::update_clock() {
     log::info("standby clock shown, %s: %s%s%s%s", analog ? "analog" : "digital", face.time.c_str(),
               face.seconds.c_str(), face.suffix.empty() ? "" : " ", face.suffix.c_str());
   }
+}
+
+void App::update_carousel() {
+  const Millis now = hal_.now();
+  protocol::PanelSession* session = server_ ? server_->active() : nullptr;
+  const bool connected = session && session->ready();
+  carousel_.set_connected(connected);
+  carousel_.set_standby(display_power_.state() == room::DisplayState::Standby, now);
+  carousel_.tick(now);
+  if (!connected || !carousel_.wants_request(now)) return;
+  const std::uint32_t id = next_request_id_++;
+  if (next_request_id_ == 0) next_request_id_ = 1;
+  protocol::Json request{{"t", "image"},       {"id", id},
+                         {"source", "carousel"}, {"width", kScreenSize},
+                         {"height", kScreenSize}};
+  if (!carousel_.after().empty()) request["after"] = carousel_.after();
+  session->send(request);
+  carousel_.request_sent(id, now);
+}
+
+void App::image_result(const protocol::Json& body) {
+  const Millis now = hal_.now();
+  const std::uint32_t id = body.value("re", 0u);
+  if (!body.value("ok", false)) {
+    const protocol::Json& error = body.value("error", protocol::Json::object());
+    const std::string code = error.value("code", std::string());
+    if (code == "no_images" || code == "unknown_type") {
+      if (!no_pictures_logged_) {
+        log::info("no pictures from Home Assistant (%s): standby shows the clock", code.c_str());
+        no_pictures_logged_ = true;
+      }
+    } else {
+      log::warn("no picture from Home Assistant: %s", error.value("message", code).c_str());
+    }
+    carousel_.failed(id, code, now);
+    return;
+  }
+  const protocol::Json& image = body.value("image", protocol::Json::object());
+  const std::string img_id = image.value("img_id", std::string());
+  const std::string format = image.value("format", std::string());
+  const auto data = image.contains("data") && image["data"].is_string()
+                        ? protocol::base64_decode(image["data"].get<std::string>())
+                        : std::nullopt;
+  std::string error;
+  std::optional<Image> decoded;
+  if (format != "jpeg") {
+    error = "format '" + format + "' isn't jpeg";
+  } else if (!data || data->empty()) {
+    error = "no data, or not base64";
+  } else if (data->size() > kMaxImageData) {
+    error = std::to_string(data->size()) + " bytes is too much";
+  } else {
+    decoded = decode_jpeg(data->data(), data->size(), kScreenSize, kScreenSize, error);
+  }
+  if (!decoded) {
+    log::warn("picture %s can't be shown: %s", img_id.c_str(), error.c_str());
+    carousel_.skipped(id, img_id, now);
+    return;
+  }
+  no_pictures_logged_ = false;
+  carousel_.received(id, img_id, std::make_shared<const Image>(std::move(*decoded)), now);
 }
 
 void App::set_time(const protocol::Json& body) {
@@ -1170,6 +1269,7 @@ void App::load_display_config() {
   }
   display_power_.configure(config, hal_.now());
   display_power_.take_change();  // the starting state, applied by the caller
+  carousel_.configure(config.standby_mode == room::StandbyMode::Carousel, config.carousel_interval_s);
 }
 
 void App::store_display_config() const {

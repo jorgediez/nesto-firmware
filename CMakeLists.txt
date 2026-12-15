@@ -48,6 +48,20 @@ add_library(nesto_core STATIC
 target_include_directories(nesto_core PUBLIC src)
 nesto_target_options(nesto_core)
 
+# JPEG decoding for the standby pictures (PROTOCOL.md section 15), with the
+# TJpgDec that comes with LVGL. It's built here rather than in LVGL, where
+# LV_USE_TJPGD stays off, so the unit tests decode without the rest of LVGL:
+# TJpgDec needs LVGL's headers only.
+set(NESTO_TJPGD ${lvgl_SOURCE_DIR}/src/libs/tjpgd)
+add_library(nesto_jpeg STATIC src/core/Jpeg.cpp ${NESTO_TJPGD}/tjpgd.c)
+target_include_directories(nesto_jpeg PUBLIC src)
+target_include_directories(nesto_jpeg SYSTEM PRIVATE ${NESTO_TJPGD}
+                           $<TARGET_PROPERTY:lvgl,INTERFACE_INCLUDE_DIRECTORIES>)
+target_compile_definitions(nesto_jpeg PRIVATE LV_USE_TJPGD=1
+                           $<TARGET_PROPERTY:lvgl,INTERFACE_COMPILE_DEFINITIONS>)
+nesto_target_options(nesto_jpeg)
+set_source_files_properties(${NESTO_TJPGD}/tjpgd.c PROPERTIES COMPILE_OPTIONS -w)
+
 # The wire protocol with Home Assistant (PROTOCOL.md): framing, messages,
 # pairing and encryption. Also free of hardware and LVGL.
 add_library(nesto_protocol STATIC
@@ -77,6 +91,7 @@ add_library(nesto_room STATIC
   src/room/TechInfo.cpp
   src/room/RingKeyboard.cpp
   src/room/WifiSetup.cpp
+  src/room/Carousel.cpp
 )
 target_include_directories(nesto_room PUBLIC src)
 target_link_libraries(nesto_room PUBLIC nesto_core nesto_protocol)
@@ -113,7 +128,7 @@ else()
 endif()
 
 add_executable(nesto ${NESTO_SOURCES})
-target_link_libraries(nesto PRIVATE nesto_core nesto_protocol nesto_net nesto_room nesto_fonts
+target_link_libraries(nesto PRIVATE nesto_core nesto_protocol nesto_net nesto_room nesto_fonts nesto_jpeg
                                     lvgl::lvgl)
 nesto_target_options(nesto)
 target_compile_definitions(nesto PRIVATE
